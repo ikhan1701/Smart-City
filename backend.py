@@ -1,22 +1,27 @@
 import cv2
-import threading
 import time
-from flask import Flask, jsonify
-from flask_cors import CORS
-from ultralytics import YOLO
+from flask import jsonify
 import easyocr
 import numpy as np
+
+from vision_common import (
+    clamp_box,
+    create_app,
+    iter_detections,
+    load_model,
+    open_stream,
+    run_server,
+)
 
 # -------------------------
 # Setup
 # -------------------------
-app = Flask(__name__)
-CORS(app)
+app = create_app()
 
-model = YOLO("yolov8s.pt")
+model = load_model("yolov8s.pt")
 reader = easyocr.Reader(['en'], gpu=True)
 
-cap = cv2.VideoCapture("http://172.16.3.149:8080/video")
+cap = open_stream("http://172.16.3.149:8080/video")
 
 # -------------------------
 # Config
@@ -123,16 +128,7 @@ def vision_loop():
         labels = []
         ocr_texts = []
 
-        for box in results.boxes:
-            cls_id = int(box.cls[0])
-            conf = float(box.conf[0])
-
-            # CONFIDENCE FILTER
-            if conf < CONF_THRESHOLD:
-                continue
-
-            label = model.names[cls_id]
-
+        for label, conf, (x1, y1, x2, y2) in iter_detections(results, model, CONF_THRESHOLD):
             labels.append({
                 "label": label,
                 "confidence": round(conf, 2)
@@ -144,11 +140,8 @@ def vision_loop():
             if label not in OCR_OBJECTS:
                 continue
 
-            x1, y1, x2, y2 = map(int, box.xyxy[0])
-
             h, w = frame.shape[:2]
-            x1, y1 = max(0, x1), max(0, y1)
-            x2, y2 = min(w, x2), min(h, y2)
+            x1, y1, x2, y2 = clamp_box(x1, y1, x2, y2, w, h)
 
             crop = frame[y1:y2, x1:x2]
 
@@ -205,5 +198,4 @@ def health():
 # START SERVER
 # -------------------------
 if __name__ == "__main__":
-    threading.Thread(target=vision_loop, daemon=True).start()
-    app.run(host="0.0.0.0", port=5000)
+    run_server(app, vision_loop)

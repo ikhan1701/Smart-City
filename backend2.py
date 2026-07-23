@@ -1,19 +1,23 @@
 import cv2
-import threading
 import time
-import base64
-from flask import Flask, jsonify
-from flask_cors import CORS
-from ultralytics import YOLO
+from flask import jsonify
 import torch
 from PIL import Image
 from transformers import BlipProcessor, BlipForConditionalGeneration
 
-app = Flask(__name__)
-CORS(app)
+from vision_common import (
+    create_app,
+    encode_frame,
+    iter_detections,
+    load_model,
+    open_stream,
+    run_server,
+)
+
+app = create_app()
 
 # Models
-yolo = YOLO("yolov8n.pt")
+yolo = load_model("yolov8n.pt")
 
 processor = BlipProcessor.from_pretrained("Salesforce/blip-image-captioning-base")
 vlm = BlipForConditionalGeneration.from_pretrained("Salesforce/blip-image-captioning-base")
@@ -21,7 +25,7 @@ vlm = BlipForConditionalGeneration.from_pretrained("Salesforce/blip-image-captio
 device = "cuda" if torch.cuda.is_available() else "cpu"
 vlm.to(device)
 
-cap = cv2.VideoCapture("http://172.16.3.198:8080/video")
+cap = open_stream("http://172.16.3.198:8080/video")
 
 latest_result = {
     "timestamp": None,
@@ -30,13 +34,6 @@ latest_result = {
 }
 
 CONF_THRESHOLD = 0.4
-
-# -------------------------
-# Encode image
-# -------------------------
-def encode_frame(frame):
-    _, buffer = cv2.imencode('.jpg', frame)
-    return base64.b64encode(buffer).decode('utf-8')
 
 # -------------------------
 # VLM caption (REAL)
@@ -72,16 +69,7 @@ def vision_loop():
 
         objects = []
 
-        for box in results.boxes:
-            conf = float(box.conf[0])
-            if conf < CONF_THRESHOLD:
-                continue
-
-            cls_id = int(box.cls[0])
-            label = yolo.names[cls_id]
-
-            x1, y1, x2, y2 = map(int, box.xyxy[0])
-
+        for label, conf, (x1, y1, x2, y2) in iter_detections(results, yolo, CONF_THRESHOLD):
             crop = frame[y1:y2, x1:x2]
 
             # 🔥 Only run VLM occasionally
@@ -128,5 +116,4 @@ def latest():
 # Run
 # -------------------------
 if __name__ == "__main__":
-    threading.Thread(target=vision_loop, daemon=True).start()
-    app.run(host="0.0.0.0", port=5000)
+    run_server(app, vision_loop)
