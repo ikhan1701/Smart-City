@@ -1,8 +1,11 @@
+import os
 import cv2
+import hmac
 import threading
 import time
 import base64
-from flask import Flask, jsonify
+from functools import wraps
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from ultralytics import YOLO
 import torch
@@ -10,7 +13,34 @@ from PIL import Image
 from transformers import BlipProcessor, BlipForConditionalGeneration
 
 app = Flask(__name__)
-CORS(app)
+
+# Restrict CORS to explicitly allowed origins (comma-separated), instead of
+# allowing every origin on the internet. Defaults to the local dev dashboard.
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+    if o.strip()
+]
+CORS(app, origins=ALLOWED_ORIGINS)
+
+# API key used to authenticate requests. Must be provided via the environment;
+# when unset, protected endpoints fail closed so the feed is never exposed
+# unauthenticated by accident.
+API_KEY = os.environ.get("API_KEY")
+
+
+def require_api_key(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if not API_KEY:
+            return jsonify({"error": "server missing API_KEY configuration"}), 503
+        provided = request.headers.get("X-API-Key", "")
+        if not hmac.compare_digest(provided, API_KEY):
+            return jsonify({"error": "unauthorized"}), 401
+        return view(*args, **kwargs)
+
+    return wrapper
+
 
 # Models
 yolo = YOLO("yolov8n.pt")
@@ -21,7 +51,10 @@ vlm = BlipForConditionalGeneration.from_pretrained("Salesforce/blip-image-captio
 device = "cuda" if torch.cuda.is_available() else "cpu"
 vlm.to(device)
 
-cap = cv2.VideoCapture("http://172.16.3.198:8080/video")
+# Camera source is environment-configurable so internal network addresses are
+# not hardcoded into source control.
+CAMERA_URL = os.environ.get("CAMERA_URL", "0")
+cap = cv2.VideoCapture(int(CAMERA_URL) if CAMERA_URL.isdigit() else CAMERA_URL)
 
 latest_result = {
     "timestamp": None,
@@ -121,6 +154,7 @@ def vision_loop():
 # API
 # -------------------------
 @app.route("/latest")
+@require_api_key
 def latest():
     return jsonify(latest_result)
 
@@ -129,4 +163,7 @@ def latest():
 # -------------------------
 if __name__ == "__main__":
     threading.Thread(target=vision_loop, daemon=True).start()
-    app.run(host="0.0.0.0", port=5000)
+    # Bind to loopback by default; set HOST=0.0.0.0 explicitly to expose it.
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host=host, port=port)

@@ -1,8 +1,8 @@
-flask
-flask-cors
-opencv-python
-numpy
-ultralytics
-easyocr
-torch
-torchvision
+flask==3.1.1
+flask-cors==6.0.5
+opencv-python==4.11.0.86
+numpy==2.2.6
+ultralytics==8.3.253
+easyocr==1.7.2
+torch==2.7.1
+torchvision==0.22.1
