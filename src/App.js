@@ -1,13 +1,17 @@
 import { useEffect, useState, useRef } from "react";
 
+const API_BASE = process.env.REACT_APP_API_BASE || "http://localhost:5000";
+const API_KEY = process.env.REACT_APP_API_KEY || "";
+
 export default function App() {
   const [data, setData] = useState(null);
   const canvasRef = useRef(null);
-  const imgRef = useRef(null);
 
   useEffect(() => {
     const interval = setInterval(() => {
-      fetch("http://localhost:5000/latest")
+      fetch(`${API_BASE}/latest`, {
+        headers: API_KEY ? { "X-API-Key": API_KEY } : {},
+      })
         .then(res => res.json())
         .then(setData)
         .catch(console.error);
